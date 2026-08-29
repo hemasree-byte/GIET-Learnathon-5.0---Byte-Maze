@@ -17,6 +17,17 @@ export const SESSION_COOKIE = 'hg_session';
 
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
+export const SESSION_COOKIE_SECURE = process.env.NODE_ENV === 'production';
+
+export const ALLOWED_ORIGINS = new Set(
+	(process.env.HOSTEL_ALLOWED_ORIGINS ?? 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174')
+		.split(',')
+		.map((origin) => origin.trim())
+		.filter(Boolean)
+);
+
+export const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
+
 export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 
 export const ALLOWED_ATTACHMENT_TYPES = new Set([

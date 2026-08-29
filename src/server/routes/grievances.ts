@@ -10,6 +10,7 @@ import {
 	nextAttachmentId,
 	nextCommentId,
 	nextGrievanceId,
+	assertCanViewGrievance,
 	requireGrievance,
 	touchGrievance
 } from '../db/queries.ts';
@@ -59,7 +60,12 @@ grievanceRoutes.post('/', async (c) => {
 	let upload: File | undefined;
 
 	if (contentType.includes('multipart/form-data')) {
-		const body = await c.req.parseBody();
+		let body: Record<string, unknown>;
+		try {
+			body = await c.req.parseBody();
+		} catch {
+			throw new HttpError(400, 'bad_request', 'Invalid multipart form data.');
+		}
 		title = readString(body.title) ?? '';
 		category = readString(body.category) ?? '';
 		description = readString(body.description) ?? '';
@@ -85,10 +91,17 @@ grievanceRoutes.post('/', async (c) => {
 	if (title.length < 5) {
 		throw new HttpError(400, 'bad_request', 'Title must be at least 5 characters.');
 	}
+	if (title.length > 200) {
+		throw new HttpError(400, 'bad_request', 'Title must be 200 characters or fewer.');
+	}
 	if (description.length < 20) {
 		throw new HttpError(400, 'bad_request', 'Description must be at least 20 characters.');
 	}
+	if (description.length > 10_000) {
+		throw new HttpError(400, 'bad_request', 'Description must be 10,000 characters or fewer.');
+	}
 	const parsedCategory = parseCategory(category);
+	const uploadBytes = upload ? await bufferFromUpload(upload) : undefined;
 
 	const id = nextGrievanceId(db);
 	const ts = nowIso();
@@ -98,21 +111,23 @@ grievanceRoutes.post('/', async (c) => {
 	).run(id, user.id, title, parsedCategory, description, ts, ts);
 
 	if (upload) {
-		const bytes = await bufferFromUpload(upload);
+		const bytes = uploadBytes as Buffer;
 		const stored = newStoredName(upload.type);
 		writeStoredFile(uploadsDir, stored, bytes);
-		db.prepare(
-			`INSERT INTO attachments (id, grievance_id, original_filename, stored_filename, mime_type, size_bytes, created_at)
+		try {
+			db.prepare(
+				`INSERT INTO attachments (id, grievance_id, original_filename, stored_filename, mime_type, size_bytes, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-		).run(
-			nextAttachmentId(db),
-			id,
-			originalBasename(upload.name),
-			stored,
-			upload.type,
-			bytes.byteLength,
-			ts
-		);
+			).run(nextAttachmentId(db), id, originalBasename(upload.name), stored, upload.type, bytes.byteLength, ts);
+		} catch (error) {
+			try {
+				const { unlinkSync } = await import('node:fs');
+				unlinkSync(`${uploadsDir}/${stored}`);
+			} catch {
+				/* Preserve the original database error. */
+			}
+			throw error;
+		}
 	}
 
 	return c.json({ data: assembleGrievance(db, requireGrievance(db, id)) }, 201);
@@ -120,8 +135,9 @@ grievanceRoutes.post('/', async (c) => {
 
 grievanceRoutes.get('/:id/comments', (c) => {
 	const db = c.get('db');
-	requireUser(c, db);
+	const user = requireUser(c, db);
 	const row = requireGrievance(db, c.req.param('id'));
+	assertCanViewGrievance(user, row);
 	const comments = listCommentRows(db, row.id).map((comment) => {
 		const authorRow = findUserById(db, comment.author_id);
 		if (!authorRow) {
@@ -136,6 +152,7 @@ grievanceRoutes.post('/:id/comments', async (c) => {
 	const db = c.get('db');
 	const user = requireUser(c, db);
 	const row = requireGrievance(db, c.req.param('id'));
+	assertCanViewGrievance(user, row);
 
 	let body: unknown;
 	try {
@@ -149,6 +166,9 @@ grievanceRoutes.post('/:id/comments', async (c) => {
 			: '';
 	if (!text) {
 		throw new HttpError(400, 'bad_request', 'Comment cannot be empty.');
+	}
+	if (text.length > 2_000) {
+		throw new HttpError(400, 'bad_request', 'Comment must be 2,000 characters or fewer.');
 	}
 
 	const id = nextCommentId(db);
@@ -177,7 +197,12 @@ grievanceRoutes.post('/:id/attachments', async (c) => {
 		throw new HttpError(409, 'conflict', 'Resolved grievances cannot be edited.');
 	}
 
-	const body = await c.req.parseBody();
+	let body: Record<string, unknown>;
+	try {
+		body = await c.req.parseBody();
+	} catch {
+		throw new HttpError(400, 'bad_request', 'Invalid multipart form data.');
+	}
 	const upload = body.file instanceof File ? body.file : body.attachment instanceof File ? body.attachment : undefined;
 	if (!upload) {
 		throw new HttpError(400, 'bad_request', 'A file field named file is required.');
@@ -199,8 +224,9 @@ grievanceRoutes.post('/:id/attachments', async (c) => {
 
 grievanceRoutes.get('/:id', (c) => {
 	const db = c.get('db');
-	requireUser(c, db);
+	const user = requireUser(c, db);
 	const row = requireGrievance(db, c.req.param('id'));
+	assertCanViewGrievance(user, row);
 	return c.json({ data: assembleGrievance(db, row) });
 });
 
@@ -208,6 +234,7 @@ grievanceRoutes.patch('/:id', async (c) => {
 	const db = c.get('db');
 	const user = requireUser(c, db);
 	const row = requireGrievance(db, c.req.param('id'));
+	assertCanViewGrievance(user, row);
 
 	let body: unknown;
 	try {
@@ -232,6 +259,9 @@ grievanceRoutes.patch('/:id', async (c) => {
 
 	switch (user.role) {
 		case 'student': {
+			if (status !== undefined) {
+				throw new HttpError(403, 'unauthorized', 'Students cannot change grievance status.');
+			}
 			if (row.status === 'resolved') {
 				throw new HttpError(409, 'conflict', 'Resolved grievances cannot be edited.');
 			}
@@ -256,12 +286,6 @@ grievanceRoutes.patch('/:id', async (c) => {
 					throw new HttpError(400, 'bad_request', 'Invalid grievance category.');
 				}
 				nextCategory = parseCategory(category);
-			}
-			if (status !== undefined) {
-				if (typeof status !== 'string') {
-					throw new HttpError(400, 'bad_request', 'Invalid grievance status.');
-				}
-				nextStatus = statusToDb(status);
 			}
 			const ts = nowIso();
 			db.prepare(

@@ -6,6 +6,8 @@ import { authRoutes } from './routes/auth.ts';
 import { grievanceRoutes } from './routes/grievances.ts';
 import { attachmentRoutes } from './routes/attachments.ts';
 import { cors } from 'hono/cors';
+import { bodyLimit } from 'hono/body-limit';
+import { ALLOWED_ORIGINS, MAX_REQUEST_BYTES } from './config.ts';
 
 export type CreateAppOptions = {
 	db: Database;
@@ -20,7 +22,25 @@ export function createApp(options: CreateAppOptions) {
 		c.set('uploadsDir', options.uploadsDir);
 		await next();
 	});
-	app.use('/api/*', cors({ origin: (origin) => origin ?? '*', credentials: true }));
+	app.use('/api/*', async (c, next) => {
+		const origin = c.req.header('origin');
+		if (origin && !ALLOWED_ORIGINS.has(origin)) {
+			throw new HttpError(403, 'unauthorized', 'Origin is not permitted.');
+		}
+		c.header('Cache-Control', 'no-store');
+		c.header('X-Content-Type-Options', 'nosniff');
+		c.header('Referrer-Policy', 'no-referrer');
+		await next();
+	});
+	app.use('/api/*', bodyLimit({
+		maxSize: MAX_REQUEST_BYTES,
+		onError: (c) => c.json({ error: 'Request body is too large.', code: 'bad_request' }, 413)
+	}));
+	app.use('/api/*', cors({
+		origin: (origin) => (origin && ALLOWED_ORIGINS.has(origin) ? origin : ''),
+		credentials: true,
+		allowHeaders: ['Content-Type']
+	}));
 
 	app.onError((err, c) => handleError(err, c));
 

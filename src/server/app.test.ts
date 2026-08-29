@@ -34,16 +34,18 @@ async function login(app: ReturnType<typeof createApp>, email: string, password:
 describe('HostelGrievance API baseline', () => {
 	let dir: string;
 	let app: ReturnType<typeof createApp>;
+	let db: ReturnType<typeof openDatabase>;
 
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), 'hg-api-'));
-		const db = openDatabase(join(dir, 'hostel.db'));
+		db = openDatabase(join(dir, 'hostel.db'));
 		const uploadDir = join(dir, 'uploads');
 		seedDatabase(db, uploadDir);
 		app = createApp({ db, uploadsDir: uploadDir });
 	});
 
 	afterEach(() => {
+		db.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -123,6 +125,24 @@ describe('HostelGrievance API baseline', () => {
 		const listJson = await list.json();
 		expect(listJson.data.every((g: { studentId: string }) => g.studentId === 'stu-1')).toBe(true);
 		expect(listJson.data.some((g: { id: string }) => g.id === 'GRV-0003')).toBe(false);
+	});
+
+	it('protects comments and attachments with grievance ownership checks', async () => {
+		const { cookie } = await login(app, 'student@example.test', 'student123');
+		const comments = await app.request('/api/grievances/GRV-0003/comments', {
+			headers: { Cookie: cookie }
+		});
+		expect(comments.status).toBe(403);
+
+		const added = await app.request('/api/grievances/GRV-0003/comments', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Cookie: cookie },
+			body: JSON.stringify({ body: 'This comment must not reach another student ticket.' })
+		});
+		expect(added.status).toBe(403);
+
+		const attachment = await app.request('/api/attachments/att-3', { headers: { Cookie: cookie } });
+		expect(attachment.status).toBe(403);
 	});
 
 	it('warden can access management functionality', async () => {
@@ -278,5 +298,38 @@ describe('HostelGrievance API baseline', () => {
 		const json = await res.json();
 		expect(json.code).toBe('not_found');
 		expect(JSON.stringify(json)).not.toMatch(/sqlite|stack|ENOENT/i);
+	});
+
+	it('hardens sessions, origins, and uploaded content', async () => {
+		const loginRes = await app.request('/api/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ email: 'student@example.test', password: 'student123' })
+		});
+		expect(loginRes.status).toBe(200);
+		const setCookie = loginRes.headers.get('set-cookie') ?? '';
+		expect(setCookie).toMatch(/HttpOnly/i);
+		expect(setCookie).toMatch(/SameSite=Lax/i);
+		const cookie = cookieHeader(loginRes);
+
+		const crossOrigin = await app.request('/api/me', {
+			headers: { Cookie: cookie, Origin: 'https://attacker.example' }
+		});
+		expect(crossOrigin.status).toBe(403);
+
+		const token = cookie.split('=')[1];
+		db.prepare("UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?").run(token);
+		const expired = await app.request('/api/me', { headers: { Cookie: cookie } });
+		expect(expired.status).toBe(401);
+
+		const fresh = await login(app, 'student@example.test', 'student123');
+		const invalidImage = new FormData();
+		invalidImage.append('file', new File(['not-an-image'], 'photo.png', { type: 'image/png' }));
+		const invalidUpload = await app.request('/api/grievances/GRV-0008/attachments', {
+			method: 'POST',
+			headers: { Cookie: fresh.cookie },
+			body: invalidImage
+		});
+		expect(invalidUpload.status).toBe(400);
 	});
 });

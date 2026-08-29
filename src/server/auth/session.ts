@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
 import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { SESSION_COOKIE, SESSION_TTL_SECONDS } from '../config.ts';
+import { SESSION_COOKIE, SESSION_COOKIE_SECURE, SESSION_TTL_SECONDS } from '../config.ts';
 import { HttpError } from '../http/errors.ts';
 import type { SessionUser } from '../types/index.ts';
 
@@ -32,9 +32,9 @@ export function readSessionUser(db: Database, token: string): SessionUser | unde
 			`SELECT u.id, u.name, u.email, u.role, u.room, u.created_at, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
-       WHERE s.token = ?`
+       WHERE s.token = ? AND s.expires_at > ?`
 		)
-		.get(token) as (SessionUser & { expires_at: string }) | undefined;
+		.get(token, nowIso()) as (SessionUser & { expires_at: string }) | undefined;
 	if (!row) return undefined;
 	return {
 		id: row.id,
@@ -49,7 +49,10 @@ export function readSessionUser(db: Database, token: string): SessionUser | unde
 export function setSessionCookie(c: Context, token: string): void {
 	setCookie(c, SESSION_COOKIE, token, {
 		path: '/',
-		maxAge: SESSION_TTL_SECONDS
+		maxAge: SESSION_TTL_SECONDS,
+		httpOnly: true,
+		secure: SESSION_COOKIE_SECURE,
+		sameSite: 'Lax'
 	});
 }
 

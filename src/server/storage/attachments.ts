@@ -20,6 +20,7 @@ export function resetUploadsDir(dir: string): void {
 		rmSync(dir, { recursive: true, force: true });
 	}
 	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, '.gitkeep'), '');
 }
 
 export function originalBasename(filename: string): string {
@@ -32,11 +33,26 @@ export function extensionForMime(mime: string): string {
 	return MIME_EXTENSION[mime] ?? '.bin';
 }
 
-export function newStoredName(mime: string, originalName?: string): string {
-	return originalName ?? `${randomBytes(16).toString('hex')}${extensionForMime(mime)}`;
+export function newStoredName(mime: string, _originalName?: string): string {
+	return `${randomBytes(16).toString('hex')}${extensionForMime(mime)}`;
 }
 
-export function assertPermittedAttachment(mime: string, size: number): void {
+function hasExpectedSignature(mime: string, bytes: Buffer): boolean {
+	switch (mime) {
+		case 'image/jpeg':
+			return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+		case 'image/png':
+			return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+		case 'image/gif':
+			return bytes.subarray(0, 6).toString('ascii') === 'GIF87a' || bytes.subarray(0, 6).toString('ascii') === 'GIF89a';
+		case 'image/webp':
+			return bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+		default:
+			return false;
+	}
+}
+
+export function assertPermittedAttachment(mime: string, size: number, bytes?: Buffer): void {
 	if (!ALLOWED_ATTACHMENT_TYPES.has(mime)) {
 		throw new HttpError(400, 'bad_request', 'Attachments must be JPEG, PNG, GIF, or WebP images.');
 	}
@@ -46,17 +62,23 @@ export function assertPermittedAttachment(mime: string, size: number): void {
 	if (size > MAX_ATTACHMENT_BYTES) {
 		throw new HttpError(400, 'bad_request', 'Attachment must be 2 MB or smaller.');
 	}
+	if (bytes && !hasExpectedSignature(mime, bytes)) {
+		throw new HttpError(400, 'bad_request', 'Attachment content does not match its image type.');
+	}
 }
 
 export async function bufferFromUpload(file: File): Promise<Buffer> {
 	const bytes = Buffer.from(await file.arrayBuffer());
-	assertPermittedAttachment(file.type, bytes.byteLength);
+	assertPermittedAttachment(file.type, bytes.byteLength, bytes);
 	return bytes;
 }
 
 export function writeStoredFile(uploadsDir: string, storedName: string, bytes: Buffer): void {
+	if (!/^[a-f0-9]{32}\.(jpg|png|gif|webp)$/.test(storedName)) {
+		throw new HttpError(400, 'bad_request', 'Invalid attachment storage name.');
+	}
 	ensureUploadsDir(uploadsDir);
-	writeFileSync(join(uploadsDir, storedName), bytes);
+	writeFileSync(join(uploadsDir, storedName), bytes, { flag: 'wx' });
 }
 
 export function readStoredFile(uploadsDir: string, storedName: string): Buffer {
