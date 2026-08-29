@@ -1,132 +1,129 @@
-# HostelGrievance
+# HostelGrievance — Hardened University Portal
+> **GIET Learnathon 5.0 — Pre-Launch Security Hardening Challenge**  
+> **Organized in partnership with Medicover Hospitals**
 
-University hostel grievance portal — Svelte 5 UI plus a small local Hono + SQLite API. Built as a security-lab baseline, not a production platform.
+[![Tests](https://img.shields.io/badge/Vitest-16%2F16%20Passed-brightgreen)](#run-tests--verification)
+[![TypeScript](https://img.shields.io/badge/TypeScript-0%20Errors-blue)](#run-tests--verification)
+[![Security Hardening](https://img.shields.io/badge/Security%20Hardening-Complete-success)](#-security-hardening-register-summary)
 
-## Install
+---
 
+### 👥 Squad Information
+- **Squad Name**: **Byte Maze**
+- **Squad Members**:
+  - **Hemalata Naram** (Squad Leader)
+  - **Barsha Rani Kaibarta**
+- **Public Repository**: [https://github.com/hemasree-byte/GIET-Learnathon-5.0---Byte-Maze](https://github.com/hemasree-byte/GIET-Learnathon-5.0---Byte-Maze)
+
+---
+
+## 📑 Submission Package Navigation
+
+All required submission documents and artifacts are packaged in the [`submission/`](./submission) directory:
+
+| Document | Description | Direct Link |
+| :--- | :--- | :--- |
+| **Security Hardening Register** | Formal record of findings, risks, remediations, verifications, and residual risks (H-01 to H-08) | [📄 `HARDENING.md`](./submission/HARDENING.md) |
+| **Security Posture** | High-level summary of security controls, deployment assumptions, and blast radius reduction | [📄 `SECURITY.md`](./submission/SECURITY.md) |
+| **Threat Model** | Detailed analysis of assets, actors, trust boundaries, and attack paths | [📄 `THREAT-MODEL.md`](./submission/THREAT-MODEL.md) |
+| **Comprehensive Report** | In-depth formal 10–12 page security report with code diffs, diagrams, and operational guidance | [📄 `SECURITY_HARDENING_REPORT.md`](./submission/SECURITY_HARDENING_REPORT.md) |
+| **Test Evidence** | Execution logs and verification steps for automated security suites | [📄 `TEST-EVIDENCE/README.md`](./submission/TEST-EVIDENCE/README.md) |
+| **Deployment Checklist** | Production environment configuration and operational checklist | [📄 `deployment/README.md`](./submission/deployment/README.md) |
+| **Hardened Source Snapshot** | Standalone packaged application source snapshot | [📁 `source/`](./submission/source) |
+
+---
+
+## 🛡️ Security Hardening Register Summary
+
+| ID | Finding | Risk Remediated | Key Implementation |
+| :--- | :--- | :--- | :--- |
+| **H-01** | **BOLA / IDOR on Grievances, Comments & Attachments** | Unauthorized student access or tampering with other students' records | Centralized `assertCanViewGrievance` authorization checks applied across all object routes. |
+| **H-02** | **Session Expiry & Logout Token Replay** | Replay of old or logged-out sessions | Enforced server-side `expires_at` checks on every query; physically delete tokens on logout. |
+| **H-03** | **Insecure Session Cookies** | Client-side cookie theft via XSS and CSRF exposure | Configured `HttpOnly: true`, `SameSite: 'Lax'`, and `Secure` in production. |
+| **H-04** | **Permissive / Reflexive CORS** | Malicious third-party sites reading authenticated API data | Strict `ALLOWED_ORIGINS` whitelist; unauthorized origins rejected with `403`. |
+| **H-05** | **Unsalted SHA-256 Passwords** | Offline database theft and rainbow-table cracking | Migrated to salted `scrypt` hashing (N=16384, r=8, p=1) with transparent auto-migration on login. |
+| **H-06** | **Arbitrary File Uploads & Path Traversal** | Shell execution, file overwrites, and path traversal | Magic-byte signature verification, 32-char hex randomized filenames, atomic `wx` writes. |
+| **H-07** | **Unbounded Requests & Payloads** | Memory exhaustion DoS and database record bloating | 3MB API body limit, 2MB attachment cap, strict string length bounds on all inputs. |
+| **H-08** | **Internal Error / Stack Trace Disclosure** | Information disclosure leaking database schemas and paths | Sanitized JSON responses `{ error, code }` for all 500/404 errors, masking internals. |
+
+---
+
+## 🚀 Quick Start & Evaluation Guide
+
+### 1. Installation
 ```sh
 npm install
 ```
 
-## Database
-
-SQLite lives at `data/hostel.db`. Attachment bytes live in `uploads/`.
-
+### 2. Database Initialization
 ```sh
 npm run db:reset
 ```
+*Seeds database with 3 students, 1 warden, 8 grievances, comments, and sample attachments in `data/hostel.db`.*
 
-This recreates the seeded database (3 students, 1 warden, 8 grievances, comments, and sample images).
-
-Run this once after installation, and again whenever you want to return to the original seeded state.
-
-Development logins:
-
+**Development Credentials**:
 | Role | Email | Password |
-| --- | --- | --- |
-| Student | `student@example.test` | `student123` |
-| Warden | `warden@example.test` | `warden123` |
+| :--- | :--- | :--- |
+| **Student** | `student@example.test` (also `priya@example.test`, `rohan@example.test`) | `student123` |
+| **Warden** | `warden@example.test` | `warden123` |
 
-Additional students (`priya@example.test`, `rohan@example.test`) also use `student123`.
+---
 
-## Run
-
-### Recommended: frontend and API together
-
-From the repository directory, run:
-
+### 3. Run Development Servers
 ```sh
 npm run dev:all
 ```
+- **Frontend (Svelte 5 UI)**: [http://localhost:5173](http://localhost:5173)
+- **API (Hono Gateway)**: [http://127.0.0.1:3001](http://127.0.0.1:3001)
 
-This starts both services:
+---
 
-- Frontend: Vite, usually at `http://localhost:5173`
-- API: Hono at `http://127.0.0.1:3001`
+### 4. Run Tests & Verification
 
-Open the exact frontend URL printed by Vite. If port `5173` is already in use, Vite will choose another port such as `5174`.
-
-### Alternative: two terminals
-
-If you prefer to run the services separately:
-
+#### Automated Test Suite (16/16 Passed):
 ```sh
-# Terminal 1 — API
-npm run dev:api
-
-# Terminal 2 — frontend
-npm run dev
-```
-
-Then open the frontend URL printed in Terminal 2.
-
-### Frontend-only mode
-
-```sh
-npm run dev
-```
-
-This starts only the frontend. Login, grievances, comments, and attachments require the API from `npm run dev:api` to be running as well.
-
-If the browser shows `proxy error`, `ECONNREFUSED 127.0.0.1:3001`, or login requests fail, the API is not running. Stop the frontend with `Ctrl-C` and use `npm run dev:all`, or start the API in a second terminal.
-
-## Check the application
-
-After opening the frontend:
-
-1. Log in with the Student account.
-2. Browse the student dashboard and grievance details.
-3. Try the create-grievance, comment, and attachment workflows.
-4. Log out and log in with the Warden account.
-5. Browse the warden dashboard and grievance details.
-
-The challenge focuses on securing the existing application. Do not redesign the UI or change the intended student and warden workflows.
-
-## Check and test
-
-```sh
-npm run typecheck
 npm test
 ```
 
-The visible test suite contains baseline behavior checks. Because this repository is intentionally vulnerable, some security assertions may fail before hardening; do not delete or bypass those tests.
-
-The UI talks to the Hono API through `$lib/services` (`credentials: 'include'`). Vite proxies `/api` to port 3001.
-
-The frontend route guard is the authoritative role boundary for navigation; the API handles the data requests behind those routes.
-
-## Security hardening challenge
-
-Treat this repository as an application that must be hardened before public deployment. The goal is to preserve legitimate student and warden workflows while reducing unauthorized access, unsafe input handling, data exposure, and operational blast radius.
-
-You may use any reasonable development or security tools, but findings must be explained and verified. Scanner output by itself is not a submission.
-
-## Submission expectations
-
-Submit a separate package with this structure:
-
-```text
-submission/
-├── source/
-├── deployment/
-├── SECURITY.md
-├── THREAT-MODEL.md
-├── HARDENING.md
-└── TEST-EVIDENCE/
+#### TypeScript & Type Diagnostic Check (0 Errors):
+```sh
+npm run typecheck
 ```
 
-`HARDENING.md` must contain one concise row per finding using this format:
-
-```text
-| ID | Finding | Risk | Change | Verification | Residual Risk |
-|----|---------|------|--------|--------------|---------------|
-| H-01 | ... | ... | ... | ... | ... |
+#### Production Build Verification:
+```sh
+npm run build
 ```
 
-Use your own finding IDs. For each entry, explain what you found, why it matters, what changed, how you verified it, and what risk remains.
+---
 
-`THREAT-MODEL.md` should describe the assets, actors, trust boundaries, authentication and authorization boundaries, data flows, filesystem and runtime boundaries, network assumptions, and important attack paths. Use any clear methodology.
+## 🏛️ Architecture & Trust Boundaries
 
-`SECURITY.md` should summarize the protected posture, major changes, remaining risks, deployment assumptions, verification evidence, and the blast radius that remains if one important control fails.
+```
+[ Student / Warden Browser ]  (Untrusted)
+              │
+              ▼ HTTPS (Encrypted)
+[ SvelteKit Frontend (Port 5173) ]
+              │
+              ▼ Reverse Proxy (/api/*)
+[ Hono API Gateway (Port 3001) ]  (Authoritative Boundary)
+   ├── CORS Whitelist & 3MB Body Limit
+   ├── Session DB Validation & Scrypt Cryptography
+   ├── `assertCanViewGrievance` Object Auth
+   └── Magic-Byte File Validation
+              │
+       ┌──────┴──────┐
+       ▼             ▼
+[ SQLite Database ] [ Isolated Uploads ]
+(data/hostel.db)    (uploads/)
+```
 
-`TEST-EVIDENCE/` should contain commands, test output, screenshots, or short reproducible examples that support the claims. Keep documentation proportional to the security outcome: a finding earns credit when its consequence, remediation, and verification are clear.
+---
+
+## ⚖️ Business Functionality Preservation
+
+All legitimate workflows remain 100% operational:
+- **Students**: Sign in, view and filter own grievances, file new tickets with attachments, follow up via comments, and edit open tickets.
+- **Wardens**: Sign in, view the global grievance queue, inspect student tickets and attachments, communicate with students via comments, and update status (*Open* ➔ *In Progress* ➔ *Resolved*).
+- **Forbidden Actions Correctly Blocked**: Cross-student viewing/editing blocked (`403`), students changing ticket statuses blocked (`403`), editing resolved grievances blocked (`409`), fake image uploads blocked (`400`).
+
